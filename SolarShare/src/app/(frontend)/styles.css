@@ -426,3 +426,28 @@ html:not(.dark) .auth-shell .auth-visual [class~="border-white/10"] {
 .figma-custom-code-fragment { display: contents; }
 .figma-bypass-link { position: fixed; top: 8px; left: 8px; z-index: 2147483647; transform: translateY(-150%); border-radius: 6px; background: #111827; color: #fff; padding: 8px 12px; font: 600 14px/1.2 system-ui, sans-serif; text-decoration: none; }
 .figma-bypass-link:focus { transform: translateY(0); }
+
+
+/* SolarShare dark-mode readability improvements */
+.dark {
+  --secondary-foreground: #D2DEEC;
+  --muted-foreground: #C5D3E3;
+  --sidebar-foreground: #F4F7FC;
+  --sidebar-accent-foreground: #E2EAF4;
+  --af-text-sub: rgba(255,255,255,0.84);
+  --af-text-muted: rgba(255,255,255,0.68);
+  --wp-text-sub: rgba(255,255,255,0.82);
+  --wp-text-dim: rgba(255,255,255,0.72);
+  --wp-text-muted: rgba(255,255,255,0.62);
+  --wp-text-faint: rgba(255,255,255,0.48);
+}
+
+.dark .app-shell [class~="dark:text-slate-400"],
+.dark .app-shell [class~="dark:text-gray-400"] {
+  color: #C5D3E3 !important;
+}
+
+.dark .app-shell [class~="dark:text-slate-500"],
+.dark .app-shell [class~="dark:text-gray-500"] {
+  color: #B8C9DC !important;
+}

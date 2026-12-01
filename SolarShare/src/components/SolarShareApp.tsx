@@ -1625,7 +1625,7 @@ function ProtectedLayout({
                   className={`h-[17px] w-[17px] shrink-0 ${active === id ? (id === 'solar' ? 'text-orange-300' : 'text-blue-300') : ''}`}
                 />
                 {!collapsed && <span>{label}</span>}
-                {id === 'alerts' && !collapsed && attentionCount > 0 && (
+                {id === 'alerts' && attentionCount > 0 && (
                   <span className="ml-auto grid h-5 min-w-5 place-items-center rounded-full bg-[#FF8A24] px-1 text-[9px] font-bold text-[#071426]">
                     {attentionCount}
                   </span>
@@ -1733,7 +1733,7 @@ function ProtectedLayout({
                     : 'bg-slate-400'
                 }`}
               />{' '}
-              {primarySystem?.operationalStatus?.replaceAll('-', ' ') || 'Setup pending'}
+              {`System status: ${primarySystem?.operationalStatus?.replaceAll('-', ' ') || 'Setup pending'}`}
             </span>
             <ThemeToggle />
             <div className="relative">
@@ -3227,6 +3227,82 @@ function DataSection({ section, data, onMarkNotificationRead }: { section: strin
   const item = navItems.find(([id]) => id === section)
   if (!item) return null
   const [, title, Icon] = item
+  if (section === 'alerts') {
+  return (
+    <main className="min-w-0">
+      <header className="mb-6">
+        <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">
+          Private SolarShare records
+        </p>
+        <h1 className="mt-2 text-2xl font-semibold text-slate-900">
+          Alerts & Notifications
+        </h1>
+        <p className="mt-2 text-sm text-slate-500">
+          Updates about payments, energy credits, account activity and your solar-sharing connections.
+        </p>
+      </header>
+
+      <section className="border border-slate-200 bg-white">
+        <div className="flex items-center justify-between border-b border-slate-100 p-5">
+          <h2 className="text-sm font-semibold">All notifications</h2>
+          <span className="text-xs text-slate-500">
+            {data.notifications.length} total
+          </span>
+        </div>
+
+        {data.notifications.length ? (
+          data.notifications.map((notification) => (
+            <div
+              key={notification.id}
+              className="flex gap-3 border-b border-slate-100 p-5 last:border-0"
+            >
+              <span
+                className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
+                  notification.severity === 'critical' ||
+                  notification.severity === 'warning'
+                    ? 'bg-[#FF8A24]'
+                    : notification.severity === 'resolved'
+                      ? 'bg-emerald-500'
+                      : 'bg-[#2589FF]'
+                }`}
+              />
+
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-semibold text-slate-900">
+                  {notification.title}
+                </p>
+                <p className="mt-1 text-xs leading-5 text-slate-500">
+                  {notification.message}
+                </p>
+                <p className="mt-2 text-[10px] text-slate-400">
+                  {new Date(notification.createdAt).toLocaleString()}
+                </p>
+              </div>
+
+              {notification.readAt ? (
+                <span className="shrink-0 text-[10px] font-semibold text-slate-400">
+                  Read
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void onMarkNotificationRead(notification.id)}
+                  className="shrink-0 text-[10px] font-semibold text-[#A45115] hover:underline"
+                >
+                  Mark read
+                </button>
+              )}
+            </div>
+          ))
+        ) : (
+          <p className="p-5 text-xs text-slate-500">
+            No notifications for this account.
+          </p>
+        )}
+      </section>
+    </main>
+  )
+}
   const records =
     section === 'sharing'
       ? data.sharing
