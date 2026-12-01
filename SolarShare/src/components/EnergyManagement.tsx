@@ -55,6 +55,8 @@ export default function EnergyManagement({
   const [message, setMessage] = useState('')
   const [code, setCode] = useState('')
   const [amount, setAmount] = useState('5000')
+  const [cashRelationshipID, setCashRelationshipID] = useState('')
+  const [cashAmount, setCashAmount] = useState('5000')
   const [reviewing, setReviewing] = useState(false)
   const [selectedPackageID, setSelectedPackageID] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
@@ -389,6 +391,67 @@ const pendingConnections = ownerRelationships.filter(
                 No approved households are connected yet.
               </p>
             )}
+          </section>
+
+          <section className="mt-6 border border-slate-200 bg-white p-6">
+            <h2 className="text-sm font-semibold">Record cash payment</h2>
+            <p className="mt-2 text-xs leading-5 text-slate-500">
+              Record money received directly from an approved household. SolarShare
+              will calculate the energy credit using the active system tariff.
+            </p>
+
+            <form
+              className="mt-5 grid gap-3 md:grid-cols-[1fr_1fr_auto]"
+              onSubmit={(event) => {
+                event.preventDefault()
+                execute(
+                  () =>
+                    mutate('/app-api/v1/commerce/record-cash-payment', 'POST', {
+                      relationshipID: cashRelationshipID,
+                      amountNaira: Number(cashAmount),
+                    }),
+                  'Cash payment recorded and energy allocation created.',
+                )
+              }}
+            >
+              <select
+                required
+                value={cashRelationshipID}
+                onChange={(event) => setCashRelationshipID(event.target.value)}
+                className="min-h-11 border border-slate-200 bg-white p-3 text-sm"
+              >
+                <option value="">Select connected household</option>
+                {connectedHouseholds.map((relationship) => {
+                  const system = data.systems.find(
+                    (item) => id(item.id) === id(relationship.system),
+                  )
+                  return (
+                    <option key={relationship.id} value={String(relationship.id)}>
+                      {name(relationship.customer)} — {system?.name || 'Solar system'}
+                    </option>
+                  )
+                })}
+              </select>
+
+              <input
+                type="number"
+                min="100"
+                step="1"
+                required
+                value={cashAmount}
+                onChange={(event) => setCashAmount(event.target.value)}
+                placeholder="Amount received (NGN)"
+                className="min-h-11 border border-slate-200 p-3 text-sm"
+              />
+
+              <button
+                type="submit"
+                disabled={pending || connectedHouseholds.length === 0}
+                className="min-h-11 bg-[#071426] px-5 text-xs font-bold text-white disabled:opacity-50"
+              >
+                Record payment
+              </button>
+            </form>
           </section>
 
           <div className="mt-6 grid gap-6 xl:grid-cols-[.8fr_1.2fr]">

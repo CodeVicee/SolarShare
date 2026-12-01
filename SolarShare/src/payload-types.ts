@@ -91,6 +91,8 @@ export interface Config {
     'energy-ledger-entries': EnergyLedgerEntry;
     'meter-registrations': MeterRegistration;
     'meter-readings': MeterReading;
+    'generation-meter-registrations': GenerationMeterRegistration;
+    'generation-meter-readings': GenerationMeterReading;
     'consumption-records': ConsumptionRecord;
     media: Media;
     folders: Folder;
@@ -126,6 +128,8 @@ export interface Config {
     'energy-ledger-entries': EnergyLedgerEntriesSelect<false> | EnergyLedgerEntriesSelect<true>;
     'meter-registrations': MeterRegistrationsSelect<false> | MeterRegistrationsSelect<true>;
     'meter-readings': MeterReadingsSelect<false> | MeterReadingsSelect<true>;
+    'generation-meter-registrations': GenerationMeterRegistrationsSelect<false> | GenerationMeterRegistrationsSelect<true>;
+    'generation-meter-readings': GenerationMeterReadingsSelect<false> | GenerationMeterReadingsSelect<true>;
     'consumption-records': ConsumptionRecordsSelect<false> | ConsumptionRecordsSelect<true>;
     media: MediaSelect<false> | MediaSelect<true>;
     folders: FoldersSelect<false> | FoldersSelect<true>;
@@ -854,7 +858,7 @@ export interface PaymentTransaction {
   relationship: number | CustomerRelationship;
   system: number | SolarSystem;
   purchasePackage?: (number | null) | EnergyPurchasePackage;
-  provider: 'paystack';
+  provider: 'paystack' | 'cash';
   reference: string;
   providerReference?: string | null;
   amountKobo: number;
@@ -1153,6 +1157,77 @@ export interface MeterReading {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "generation-meter-registrations".
+ */
+export interface GenerationMeterRegistration {
+  id: number;
+  solarOwner: number | User;
+  system: number | SolarSystem;
+  meterIdentifier: string;
+  source: 'smart-meter' | 'inverter-feed' | 'utility-feed' | 'manual-audited';
+  status: 'pending' | 'active' | 'suspended';
+  lastCumulativeKWh?: number | null;
+  lastReadingAt?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "generation-meter-readings".
+ */
+export interface GenerationMeterReading {
+  id: number;
+  meter: number | GenerationMeterRegistration;
+  solarOwner: number | User;
+  system: number | SolarSystem;
+  cumulativeKWh: number;
+  creditedKWh: number;
+  measuredAt: string;
+  source: 'smart-meter' | 'inverter-feed' | 'utility-feed' | 'manual-audited';
+  quality: 'verified' | 'estimated' | 'unverified';
+  dedupeKey: string;
+  status: 'accepted' | 'out-of-order' | 'rejected';
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "media".
  */
 export interface Media {
@@ -1377,6 +1452,14 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'meter-readings';
         value: number | MeterReading;
+      } | null)
+    | ({
+        relationTo: 'generation-meter-registrations';
+        value: number | GenerationMeterRegistration;
+      } | null)
+    | ({
+        relationTo: 'generation-meter-readings';
+        value: number | GenerationMeterReading;
       } | null)
     | ({
         relationTo: 'consumption-records';
@@ -1998,6 +2081,43 @@ export interface MeterReadingsSelect<T extends boolean = true> {
   dedupeKey?: T;
   status?: T;
   consumptionKWh?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "generation-meter-registrations_select".
+ */
+export interface GenerationMeterRegistrationsSelect<T extends boolean = true> {
+  solarOwner?: T;
+  system?: T;
+  meterIdentifier?: T;
+  source?: T;
+  status?: T;
+  lastCumulativeKWh?: T;
+  lastReadingAt?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "generation-meter-readings_select".
+ */
+export interface GenerationMeterReadingsSelect<T extends boolean = true> {
+  meter?: T;
+  solarOwner?: T;
+  system?: T;
+  cumulativeKWh?: T;
+  creditedKWh?: T;
+  measuredAt?: T;
+  source?: T;
+  quality?: T;
+  dedupeKey?: T;
+  status?: T;
   createdBy?: T;
   updatedBy?: T;
   updatedAt?: T;

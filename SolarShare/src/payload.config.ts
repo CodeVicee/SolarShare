@@ -32,6 +32,8 @@ import { EnergyWallets } from './collections/EnergyWallets'
 import { EnergyLedgerEntries } from './collections/EnergyLedgerEntries'
 import { MeterRegistrations } from './collections/MeterRegistrations'
 import { MeterReadings } from './collections/MeterReadings'
+import { GenerationMeterRegistrations } from './collections/GenerationMeterRegistrations'
+import { GenerationMeterReadings } from './collections/GenerationMeterReadings'
 import { ConsumptionRecords } from './collections/ConsumptionRecords'
 
 import { resendEmailAdapter } from './lib/resend-email'
@@ -104,6 +106,8 @@ export default buildConfig({
     EnergyLedgerEntries,
     MeterRegistrations,
     MeterReadings,
+    GenerationMeterRegistrations,
+    GenerationMeterReadings,
     ConsumptionRecords,
     Media,
     Folders,

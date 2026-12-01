@@ -1497,7 +1497,7 @@ function Landing() {
             </div>
           </div>
           <div className="flex flex-col justify-between gap-3 border-t border-white/10 pt-6 text-[9px] uppercase tracking-[.14em] text-white/30 sm:flex-row">
-            <span>Â© 2026 SolarShare. All rights reserved.</span>
+            <span>© 2026 SolarShare. All rights reserved.</span>
             <span>Prototype · Demonstration Data Only</span>
           </div>
         </div>
@@ -1519,11 +1519,6 @@ const chartData = [
 
 const navItems: Array<[string, string, LucideIcon]> = [
   ['overview', 'Overview', Grid2X2],
-  ['solar', 'Solar Generation', Sun],
-  ['battery', 'Battery Storage', BatteryCharging],
-  ['consumption', 'Energy Consumption', HousePlug],
-  ['sharing', 'Energy Sharing', Network],
-  ['analytics', 'Analytics', BarChart3],
   ['alerts', 'Alerts & Notifications', Bell],
   ['payments', 'Payments & Revenue', CreditCard],
   ['energy', 'Energy Management', Zap],
@@ -1546,6 +1541,7 @@ function ProtectedLayout({
   const [collapsed, setCollapsed] = useState(false)
   const [profile, setProfile] = useState(false)
   const [notifications, setNotifications] = useState(false)
+  const [locallyReadNotificationIds, setLocallyReadNotificationIds] = useState<string[]>([])
   if (!user) return null
   const active = pathname.split('/').pop() || 'overview'
   const role = primaryAppRole(currentUser)
@@ -1556,12 +1552,30 @@ function ProtectedLayout({
   const activeItem = availableNavItems.find(([id]) => id === active)
   const primarySystem = dashboardData.systems[0]
   const unreadNotifications = dashboardData.notifications.filter(
-    (notification) => !notification.readAt,
+    (notification) =>
+      !notification.readAt &&
+      !locallyReadNotificationIds.includes(String(notification.id)),
   )
   const openAlerts = dashboardData.alerts.filter(
     (alert) => alert.status === 'open' || alert.status === 'acknowledged',
   )
   const attentionCount = unreadNotifications.length + openAlerts.length
+
+  const markNotificationRead = async (id: number | string) => {
+    try {
+      const response = await fetch(`/app-api/v1/notifications/${id}`, {
+        method: 'PATCH',
+      })
+      if (!response.ok) throw new Error('Could not mark notification as read.')
+
+      setLocallyReadNotificationIds((current) =>
+        current.includes(String(id)) ? current : [...current, String(id)],
+      )
+      router.refresh()
+    } catch (error) {
+      console.error('Notification update failed:', error)
+    }
+  }
   useEffect(() => {
     if (!primarySystem || primarySystem.integrationAdapter === 'not-configured') return
     const refresh = window.setInterval(() => router.refresh(), 60_000)
@@ -1728,7 +1742,7 @@ function ProtectedLayout({
                 className="relative grid h-10 w-10 place-items-center border border-slate-200 text-slate-600 transition hover:border-slate-300 hover:text-[#071426]"
               >
                 <Bell className="h-4 w-4" />
-                {attentionCount > 0 && (
+                {unreadNotifications.length > 0 && (
                   <span className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[#FF8A24]" />
                 )}
               </button>
@@ -1737,29 +1751,56 @@ function ProtectedLayout({
                   <div className="flex items-center justify-between">
                     <p className="text-sm font-bold">Notifications</p>
                     <span className="text-[9px] font-bold uppercase tracking-wider text-[#A45115]">
-                      {attentionCount} requiring attention
+                      {unreadNotifications.length} unread · {openAlerts.length} active alerts
                     </span>
                   </div>
-                  {unreadNotifications.slice(0, 4).map((notification) => (
-                    <div key={notification.id} className="mt-4 border-t border-slate-100 pt-4">
-                      <p className="text-xs font-semibold">{notification.title}</p>
-                      <p className="mt-1 text-[10px] leading-4 text-slate-500">
-                        {notification.message}
-                      </p>
-                    </div>
-                  ))}
-                  {!attentionCount && (
-                    <p className="mt-4 border-t border-slate-100 pt-4 text-xs text-slate-500">
-                      No unread notifications or active system alerts.
-                    </p>
-                  )}
+                  {dashboardData.notifications.slice(0, 4).map((notification) => {
+            const isRead =
+              Boolean(notification.readAt) ||
+              locallyReadNotificationIds.includes(String(notification.id))
+
+            return (
+              <button
+                key={notification.id}
+                type="button"
+                disabled={isRead}
+                onClick={() => void markNotificationRead(notification.id)}
+                className="mt-4 block w-full border-t border-slate-100 pt-4 text-left transition hover:bg-slate-50 disabled:cursor-default"
+              >
+                <span className="flex items-center justify-between gap-3">
+                  <span className="text-xs font-semibold">{notification.title}</span>
+                  <span className={`text-[9px] font-semibold ${isRead ? 'text-slate-400' : 'text-[#A45115]'}`}>
+                    {isRead ? 'Read' : 'Mark read'}
+                  </span>
+                </span>
+                <span className="mt-1 block text-[10px] leading-4 text-slate-500">
+                  {notification.message}
+                </span>
+              </button>
+            )
+          })}
+          {!dashboardData.notifications.length && (
+            <p className="mt-4 border-t border-slate-100 pt-4 text-xs text-slate-500">
+              You're all caught up. No notifications yet.
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setNotifications(false)
+              router.push('/app/alerts')
+            }}
+            className="mt-4 w-full border-t border-slate-100 pt-4 text-left text-xs font-semibold text-[#A45115] hover:text-[#071426]"
+          >
+            View all alerts and notifications
+          </button>
                 </div>
               )}
             </div>
           </div>
         </header>
         <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain">
-          <SectionPage currentUser={currentUser} dashboardData={dashboardData} />
+          <SectionPage currentUser={currentUser} dashboardData={dashboardData} onMarkNotificationRead={markNotificationRead} />
         </div>
       </div>
     </div>
@@ -1905,7 +1946,7 @@ function Dashboard() {
       <section className="mt-8 overflow-hidden border border-slate-200 bg-white">
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
           <p className="text-[10px] font-bold uppercase tracking-[.14em] text-slate-500">
-            Todayâ€™s energy overview
+            Today’s energy overview
           </p>
           <p className="font-mono text-[9px] text-slate-400">Updated 12 seconds ago</p>
         </div>
@@ -2202,7 +2243,7 @@ function SystemHealth() {
       <div className="grid grid-cols-2 border-b border-slate-100">
         <div className="border-r border-slate-100 p-5">
           <p className="text-[9px] uppercase tracking-wider text-slate-400">Inverter temp.</p>
-          <p className="mt-2 font-mono text-xl">36Â°C</p>
+          <p className="mt-2 font-mono text-xl">36°C</p>
         </div>
         <div className="p-5">
           <p className="text-[9px] uppercase tracking-wider text-slate-400">Battery health</p>
@@ -2300,7 +2341,441 @@ function RecordsEmptyState({
   )
 }
 
-function LiveDashboard({ data, user: currentUser }: { data: DashboardData; user: PublicAppUser }) {
+type CommerceUser = {
+  id: number
+  firstName?: string
+  lastName?: string
+  email?: string
+}
+
+type CommerceSystem = {
+  id: number
+  name?: string
+}
+
+function commerceCustomerName(value: number | CommerceUser) {
+  if (typeof value === 'number') return `Customer #${value}`
+  const name = `${value.firstName ?? ''} ${value.lastName ?? ''}`.trim()
+  return name || value.email || `Customer #${value.id}`
+}
+
+function commerceSystemName(value: number | CommerceSystem) {
+  if (typeof value === 'number') return `System #${value}`
+  return value.name || `System #${value.id}`
+}
+
+function formatNaira(kobo: number) {
+  return new Intl.NumberFormat('en-NG', {
+    style: 'currency',
+    currency: 'NGN',
+    maximumFractionDigits: 0,
+  }).format(kobo / 100)
+}
+
+function formatKWh(value: number) {
+  return `${Number(value || 0).toLocaleString('en-NG', {
+    maximumFractionDigits: 2,
+  })} kWh`
+}
+
+function formatActivityDate(value?: string | null) {
+  if (!value) return 'Date unavailable'
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? 'Date unavailable'
+    : date.toLocaleDateString('en-NG', {
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+      })
+}
+
+function DashboardCollapsibleSection({
+  title,
+  description,
+  children,
+}: {
+  title: string
+  description?: string
+  children: React.ReactNode
+}) {
+  const [expanded, setExpanded] = useState(true)
+
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <h2 className="font-semibold text-slate-900 dark:text-white">
+            {title}
+          </h2>
+          {description && (
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              {description}
+            </p>
+          )}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setExpanded((value) => !value)}
+          aria-expanded={expanded}
+          aria-label={`${expanded ? 'Collapse' : 'Expand'} ${title}`}
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 transition hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+        >
+          <ChevronDown
+            size={17}
+            className={`transition-transform duration-200 ${
+              expanded ? '' : '-rotate-90'
+            }`}
+          />
+        </button>
+      </div>
+
+      {expanded && <div className="mt-4">{children}</div>}
+    </section>
+  )
+}
+
+
+function OwnerOverview({ data }: { data: DashboardData }) {
+  const commerce = data.commerce
+
+  const successfulPayments = commerce.payments.filter(
+    (payment) => payment.status === 'successful',
+  )
+
+  const revenueKobo = successfulPayments.reduce(
+    (total, payment) => total + payment.amountKobo,
+    0,
+  )
+
+  const approvedRelationships = commerce.relationships.filter(
+    (relationship) => relationship.status === 'approved',
+  )
+
+  const activeCustomerIds = new Set(
+    approvedRelationships.map((relationship) =>
+      typeof relationship.customer === 'number'
+        ? relationship.customer
+        : relationship.customer.id,
+    ),
+  )
+
+  const walletBalance = commerce.wallets.reduce(
+    (total, wallet) => total + wallet.balanceKWh,
+    0,
+  )
+
+  const totalAllocated = commerce.wallets.reduce(
+    (total, wallet) => total + wallet.totalAllocatedKWh,
+    0,
+  )
+
+  const pendingPayments = commerce.payments.filter(
+    (payment) => ['initiated', 'pending'].includes(payment.status),
+  ).length
+
+  const pendingAllocations = commerce.allocations.filter(
+    (allocation) => allocation.status === 'pending',
+  ).length
+
+  const activeTariffs = commerce.tariffs
+    .filter((tariff) => tariff.status === 'active')
+    .slice(0, 5)
+
+  const recentPayments = [...commerce.payments]
+    .sort(
+      (a, b) =>
+        new Date(b.initiatedAt).getTime() -
+        new Date(a.initiatedAt).getTime(),
+    )
+    .slice(0, 5)
+
+  const recentAllocations = [...commerce.allocations]
+    .sort(
+      (a, b) =>
+        new Date(b.requestedAt).getTime() -
+        new Date(a.requestedAt).getTime(),
+    )
+    .slice(0, 5)
+
+  const cardClass =
+    'rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900'
+
+  const mutedClass = 'text-sm text-slate-500 dark:text-slate-400'
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+            Solar Owner Overview
+          </h1>
+          <p className={`mt-1 ${mutedClass}`}>
+            Payments, customers, energy credits and revenue.
+          </p>
+        </div>
+
+        <Link
+          href="/app/payments"
+          className="inline-flex items-center gap-2 rounded-xl bg-orange-500 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-orange-600"
+        >
+          <CreditCard size={17} />
+          Manage payments
+        </Link>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className={cardClass}>
+          <div className="flex items-center justify-between">
+            <span className={mutedClass}>Successful payments</span>
+            <CreditCard className="text-orange-500" size={20} />
+          </div>
+          <p className="mt-4 text-2xl font-bold text-slate-900 dark:text-white">
+            {successfulPayments.length}
+          </p>
+          <p className={`mt-1 ${mutedClass}`}>Verified transactions</p>
+        </div>
+
+        <div className={cardClass}>
+          <div className="flex items-center justify-between">
+            <span className={mutedClass}>Total revenue</span>
+            <ArrowUpRight className="text-green-500" size={20} />
+          </div>
+          <p className="mt-4 text-2xl font-bold text-slate-900 dark:text-white">
+            {formatNaira(revenueKobo)}
+          </p>
+          <p className={`mt-1 ${mutedClass}`}>Successful payments only</p>
+        </div>
+
+        <div className={cardClass}>
+          <div className="flex items-center justify-between">
+            <span className={mutedClass}>Active customers</span>
+            <Users className="text-blue-500" size={20} />
+          </div>
+          <p className="mt-4 text-2xl font-bold text-slate-900 dark:text-white">
+            {activeCustomerIds.size}
+          </p>
+          <p className={`mt-1 ${mutedClass}`}>
+            Approved customer relationships
+          </p>
+        </div>
+
+        <div className={cardClass}>
+          <div className="flex items-center justify-between">
+            <span className={mutedClass}>Energy credited</span>
+            <Zap className="text-orange-500" size={20} />
+          </div>
+          <p className="mt-4 text-2xl font-bold text-slate-900 dark:text-white">
+            {formatKWh(totalAllocated)}
+          </p>
+          <p className={`mt-1 ${mutedClass}`}>Total customer allocations</p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className={`${cardClass} lg:col-span-2`}>
+          <h2 className="font-semibold text-slate-900 dark:text-white">
+            Customer energy wallets
+          </h2>
+          <p className={`mt-1 ${mutedClass}`}>
+            Current customer balances and credited energy.
+          </p>
+
+          <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800">
+              <p className={mutedClass}>Combined wallet balance</p>
+              <p className="mt-2 text-xl font-bold text-slate-900 dark:text-white">
+                {formatKWh(walletBalance)}
+              </p>
+            </div>
+            <div className="rounded-xl bg-slate-50 p-4 dark:bg-slate-800">
+              <p className={mutedClass}>Total energy credited</p>
+              <p className="mt-2 text-xl font-bold text-slate-900 dark:text-white">
+                {formatKWh(totalAllocated)}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-5 space-y-3">
+            {commerce.wallets.length === 0 ? (
+              <p className={mutedClass}>No customer wallets recorded yet.</p>
+            ) : (
+              commerce.wallets.slice(0, 5).map((wallet) => (
+                <div
+                  key={wallet.id}
+                  className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 dark:border-slate-800"
+                >
+                  <div>
+                    <p className="font-medium text-slate-900 dark:text-white">
+                      {commerceCustomerName(wallet.customer)}
+                    </p>
+                    <p className={mutedClass}>
+                      {commerceSystemName(wallet.system)}
+                    </p>
+                  </div>
+                  <p className="font-semibold text-slate-900 dark:text-white">
+                    {formatKWh(wallet.balanceKWh)}
+                  </p>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className={cardClass}>
+          <h2 className="font-semibold text-slate-900 dark:text-white">
+            Business activity
+          </h2>
+          <p className={`mt-1 ${mutedClass}`}>
+            Items that may need attention.
+          </p>
+
+          <div className="mt-5 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <span className={mutedClass}>Pending payments</span>
+              <span className="font-semibold text-slate-900 dark:text-white">
+                {pendingPayments}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className={mutedClass}>Pending allocations</span>
+              <span className="font-semibold text-slate-900 dark:text-white">
+                {pendingAllocations}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-3">
+              <span className={mutedClass}>Pending customers</span>
+              <span className="font-semibold text-slate-900 dark:text-white">
+                {commerce.relationships.filter(
+                  (relationship) => relationship.status === 'pending',
+                ).length}
+              </span>
+            </div>
+          </div>
+
+          <Link
+            href="/app/payments"
+            className="mt-6 inline-flex items-center gap-2 text-sm font-semibold text-orange-500 hover:text-orange-600"
+          >
+            View payment activity
+            <ArrowRight size={16} />
+          </Link>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <div className={cardClass}>
+          <h2 className="font-semibold text-slate-900 dark:text-white">
+            Recent payments
+          </h2>
+          <div className="mt-4 space-y-4">
+            {recentPayments.length === 0 ? (
+              <p className={mutedClass}>No payment records yet.</p>
+            ) : (
+              recentPayments.map((payment) => (
+                <div
+                  key={payment.id}
+                  className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 dark:border-slate-800"
+                >
+                  <div>
+                    <p className="font-medium text-slate-900 dark:text-white">
+                      {commerceCustomerName(payment.customer)}
+                    </p>
+                    <p className={mutedClass}>
+                      {payment.provider === 'paystack' ? 'Paystack' : 'Cash'}
+                      {' · '}
+                      {formatActivityDate(payment.paidAt || payment.initiatedAt)}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-semibold text-slate-900 dark:text-white">
+                      {formatNaira(payment.amountKobo)}
+                    </p>
+                    <p className={mutedClass}>
+                      {payment.status.replace('-', ' ')}
+                    </p>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className={cardClass}>
+          <h2 className="font-semibold text-slate-900 dark:text-white">
+            Recent energy allocations
+          </h2>
+          <div className="mt-4 space-y-4">
+            {recentAllocations.length === 0 ? (
+              <p className={mutedClass}>No allocation requests yet.</p>
+            ) : (
+              recentAllocations.map((allocation) => (
+                <div
+                  key={allocation.id}
+                  className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 dark:border-slate-800"
+                >
+                  <div>
+                    <p className="font-medium text-slate-900 dark:text-white">
+                      {commerceCustomerName(allocation.customer)}
+                    </p>
+                    <p className={mutedClass}>
+                      {formatActivityDate(allocation.requestedAt)}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="font-semibold text-slate-900 dark:text-white">
+                      {formatKWh(allocation.requestedKWh)}
+                    </p>
+                    <p className={mutedClass}>
+                      {allocation.status.replace('-', ' ')}
+                    </p>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className={cardClass}>
+        <h2 className="font-semibold text-slate-900 dark:text-white">
+          Active energy tariffs
+        </h2>
+        <p className={`mt-1 ${mutedClass}`}>
+          Current prices configured for your systems.
+        </p>
+
+        <div className="mt-4 space-y-3">
+          {activeTariffs.length === 0 ? (
+            <p className={mutedClass}>No active tariffs configured.</p>
+          ) : (
+            activeTariffs.map((tariff) => (
+              <div
+                key={tariff.id}
+                className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3 dark:border-slate-800"
+              >
+                <div>
+                  <p className="font-medium text-slate-900 dark:text-white">
+                    {commerceSystemName(tariff.system)}
+                  </p>
+                  <p className={mutedClass}>
+                    Effective {formatActivityDate(tariff.activeFrom)}
+                  </p>
+                </div>
+                <p className="font-semibold text-slate-900 dark:text-white">
+                  {formatNaira(tariff.nairaPerKWh * 100)} / kWh
+                </p>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function LiveDashboard({ data, user: currentUser, onMarkNotificationRead }: { data: DashboardData; user: PublicAppUser; onMarkNotificationRead: (id: number | string) => Promise<void> }) {
   const { user } = useAuth()
   const { theme } = useTheme()
   const snapshot = data.telemetry
@@ -2717,9 +3192,12 @@ function LiveDashboard({ data, user: currentUser }: { data: DashboardData; user:
             </div>
             {data.notifications.length ? (
               data.notifications.slice(0, 6).map((notification) => (
-                <div
+                <button
                   key={notification.id}
-                  className="flex gap-3 border-b border-slate-100 p-5 last:border-0"
+                  type="button"
+                  disabled={Boolean(notification.readAt)}
+                  onClick={() => void onMarkNotificationRead(notification.id)}
+                  className="flex w-full gap-3 border-b border-slate-100 p-5 text-left transition hover:bg-slate-50 last:border-0 disabled:cursor-default"
                 >
                   <span
                     className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${notification.severity === 'critical' || notification.severity === 'warning' ? 'bg-[#FF8A24]' : notification.severity === 'resolved' ? 'bg-emerald-500' : 'bg-[#2589FF]'}`}
@@ -2730,7 +3208,10 @@ function LiveDashboard({ data, user: currentUser }: { data: DashboardData; user:
                       {notification.message}
                     </p>
                   </div>
-                </div>
+                  <span className={`ml-auto shrink-0 text-[9px] font-semibold ${notification.readAt ? 'text-slate-400' : 'text-[#A45115]'}`}>
+                    {notification.readAt ? 'Read' : 'Mark read'}
+                  </span>
+                </button>
               ))
             ) : (
               <p className="p-5 text-xs text-slate-500">No notifications for this account.</p>
@@ -2742,7 +3223,7 @@ function LiveDashboard({ data, user: currentUser }: { data: DashboardData; user:
   )
 }
 
-function DataSection({ section, data }: { section: string; data: DashboardData }) {
+function DataSection({ section, data, onMarkNotificationRead }: { section: string; data: DashboardData; onMarkNotificationRead: (id: number | string) => Promise<void> }) {
   const item = navItems.find(([id]) => id === section)
   if (!item) return null
   const [, title, Icon] = item
@@ -2832,13 +3313,19 @@ function DataSection({ section, data }: { section: string; data: DashboardData }
 function SectionPage({
   currentUser,
   dashboardData,
+  onMarkNotificationRead,
 }: {
   currentUser: PublicAppUser
   dashboardData: DashboardData
+  onMarkNotificationRead: (id: number | string) => Promise<void>
 }) {
   const pathname = usePathname()
   const section = pathname.split('/').pop() || 'overview'
-  if (section === 'overview') return <LiveDashboard data={dashboardData} user={currentUser} />
+if (section === 'overview') {
+  return currentUser.roles.includes('solar-owner')
+    ? <OwnerOverview data={dashboardData} />
+    : <LiveDashboard data={dashboardData} user={currentUser} onMarkNotificationRead={onMarkNotificationRead} />
+}
   if (section === 'energy' || section === 'payments') {
     return <EnergyManagement user={currentUser} data={dashboardData.commerce} />
   }
@@ -2849,7 +3336,7 @@ function SectionPage({
   if (section === 'integration') {
     return <DeviceIntegrationSettings systems={dashboardData.systems} />
   }
-  return <DataSection section={section} data={dashboardData} />
+  return <DataSection section={section} data={dashboardData} onMarkNotificationRead={onMarkNotificationRead} />
 }
 
 export default function SolarShareApp({

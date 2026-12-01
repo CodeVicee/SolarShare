@@ -38,7 +38,7 @@ export const PaymentTransactions: CollectionConfig = {
       type: 'select',
       required: true,
       defaultValue: 'paystack',
-      options: ['paystack'],
+      options: ['paystack', 'cash'],
     },
     { name: 'reference', type: 'text', required: true, unique: true, index: true },
     { name: 'providerReference', type: 'text', index: true },

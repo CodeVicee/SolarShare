@@ -12,7 +12,7 @@ import type {
   User,
 } from '@/payload-types'
 import { calculateEnergyKWh, roundKWh } from './money'
-import { planAllocation } from './accounting'
+
 import { initializePaystackTransaction, verifyPaystackTransaction } from './paystack'
 import { withPayloadTransaction } from './transaction'
 import { requireAppRole } from '@/lib/account-roles'
@@ -486,6 +486,7 @@ export async function initializeEnergyPurchase(
     const siteURL = process.env.NEXT_PUBLIC_SITE_URL
     if (!siteURL) throw new Error('The payment callback URL is not configured.')
     const callbackURL = `${siteURL.replace(/\/$/, '')}/payment/callback`
+  console.log('[SolarShare] Paystack callback:', callbackURL)
     const initialized = await initializePaystackTransaction({
       email: customer.email,
       amountKobo,
@@ -528,6 +529,145 @@ export async function initializeEnergyPurchase(
     )
     throw error
   }
+}
+export async function recordCashPayment(
+  owner: User,
+  relationshipID: string,
+  amountNaira: number,
+) {
+  requireAppRole(owner, 'solar-owner')
+
+  if (!Number.isSafeInteger(amountNaira) || amountNaira <= 0) {
+    throw new Error('Enter a valid whole-naira cash amount.')
+  }
+
+  const amountKobo = amountNaira * 100
+
+  if (!Number.isSafeInteger(amountKobo) || amountKobo < 10_000) {
+    throw new Error('The minimum cash payment is ₦100.')
+  }
+
+  const payload = await getPayload({ config })
+  const numericRelationshipID = parseDocumentID(
+    relationshipID,
+    'relationship ID',
+  )
+
+  return withPayloadTransaction(payload, owner, async (req) => {
+    const relationship = await payload.findByID({
+      collection: 'customer-relationships',
+      id: numericRelationshipID,
+      depth: 0,
+      req,
+      overrideAccess: true,
+    })
+
+    if (
+      relationship.status !== 'approved' ||
+      id(relationship.solarOwner) !== owner.id
+    ) {
+      throw new Error('An approved customer connection belonging to you is required.')
+    }
+
+    const system = await payload.findByID({
+      collection: 'solar-systems',
+      id: id(relationship.system),
+      depth: 0,
+      req,
+      overrideAccess: true,
+    })
+
+    if (id(system.owner) !== owner.id) {
+      throw new Error('You are not authorized for this solar system.')
+    }
+
+    const tariffs = await payload.find({
+      collection: 'energy-tariffs',
+      where: {
+        and: [
+          { system: { equals: system.id } },
+          { status: { equals: 'active' } },
+        ],
+      },
+      limit: 1,
+      depth: 0,
+      req,
+      overrideAccess: true,
+    })
+
+    const tariff = tariffs.docs[0]
+
+    if (!tariff) {
+      throw new Error('No active tariff is configured for this system.')
+    }
+
+    const energyKWh = calculateEnergyKWh(
+      amountKobo,
+      tariff.nairaPerKWh,
+    )
+
+    const paymentReference = reference('SSCASH')
+    const paidAt = new Date().toISOString()
+
+    const payment = await payload.create({
+      collection: 'payment-transactions',
+      data: {
+        customer: id(relationship.customer),
+        solarOwner: owner.id,
+        relationship: relationship.id,
+        system: system.id,
+        provider: 'cash',
+        reference: paymentReference,
+        amountKobo,
+        currency: 'NGN',
+        tariffNairaPerKWh: tariff.nairaPerKWh,
+        energyKWh,
+        status: 'successful',
+        providerStatus: 'cash-received',
+        providerChannel: 'in-person-cash',
+        initiatedAt: paidAt,
+        providerPaidAt: paidAt,
+        lastVerifiedAt: paidAt,
+        verifiedAt: paidAt,
+        paidAt,
+      },
+      depth: 0,
+      req,
+      overrideAccess: true,
+    })
+
+    const allocationRequest = await payload.create({
+      collection: 'energy-allocation-requests',
+      data: {
+        payment: payment.id,
+        customer: id(relationship.customer),
+        solarOwner: owner.id,
+        relationship: relationship.id,
+        system: system.id,
+        requestedKWh: energyKWh,
+        status: 'pending',
+        requestedAt: paidAt,
+      },
+      depth: 0,
+      req,
+      overrideAccess: true,
+    })
+
+    const allocation = await allocateEnergyForRequest(
+      payload,
+      owner.id,
+      allocationRequest as EnergyAllocationRequest,
+      req,
+    )
+
+    return {
+      payment,
+      allocation,
+      reference: paymentReference,
+      amountNaira,
+      energyKWh,
+    }
+  })
 }
 
 export async function verifyAndRecordPayment(referenceValue: string) {
@@ -725,15 +865,20 @@ export async function verifyAndRecordPayment(referenceValue: string) {
     if (updated.status !== 'successful') {
       return updated
     }
-    const existing = await payload.find({
+       const existing = await payload.find({
       collection: 'energy-allocation-requests',
       where: { payment: { equals: fresh.id } },
       limit: 1,
       req,
       overrideAccess: true,
     })
-    if (shouldCreateAllocation('successful', existing.totalDocs > 0)) {
-      await payload.create({
+
+    let allocationRequest = existing.docs[0] as
+      | EnergyAllocationRequest
+      | undefined
+
+    if (shouldCreateAllocation('successful', Boolean(allocationRequest))) {
+      allocationRequest = (await payload.create({
         collection: 'energy-allocation-requests',
         data: {
           payment: fresh.id,
@@ -747,43 +892,222 @@ export async function verifyAndRecordPayment(referenceValue: string) {
         },
         req,
         overrideAccess: true,
-      })
-      await createNotification(
-        payload,
-        id(fresh.customer),
-        'Payment confirmed',
-        `Your ₦${(fresh.amountKobo / 100).toLocaleString('en-NG')} payment was verified. ${fresh.energyKWh} kWh is awaiting Solar Owner allocation approval.`,
-        req,
-        'resolved',
-      )
-      await createNotification(
+      })) as EnergyAllocationRequest
+    }
+
+    if (allocationRequest?.status === 'pending') {
+      await allocateEnergyForRequest(
         payload,
         id(fresh.solarOwner),
-        'Payment awaiting allocation',
-        `A verified ₦${(fresh.amountKobo / 100).toLocaleString('en-NG')} payment for ${fresh.energyKWh} kWh is awaiting allocation approval. Reference: ${fresh.reference}.`,
+        allocationRequest,
         req,
       )
     }
     return updated
   })
 
-  if (result.status === 'successful') {
+const completedAllocation =
+  result.status === 'successful'
+    ? await payload.find({
+        collection: 'energy-allocation-requests',
+        where: {
+          and: [
+            { payment: { equals: result.id } },
+            { status: { equals: 'approved' } },
+          ],
+        },
+        limit: 1,
+        depth: 0,
+        overrideAccess: true,
+      })
+    : { docs: [] }
+
+if (completedAllocation.docs.length > 0) {
     try {
       const owner = await payload.findByID({
-      collection: 'users',
-      id: id(result.solarOwner),
-      overrideAccess: true,
-    })
-    await payload.sendEmail({
-      to: owner.email,
-      subject: 'New SolarShare customer payment',
-      html: `<p>A verified customer payment is awaiting allocation approval.</p><p>Customer: ${fullName(customer)}</p><p>Amount: ₦${(result.amountKobo / 100).toLocaleString('en-NG')}</p><p>Energy equivalent: ${result.energyKWh} kWh</p><p>Reference: ${result.reference}</p>`,
-    })
+        collection: 'users',
+        id: id(result.solarOwner),
+        overrideAccess: true,
+      })
+
+      await payload.sendEmail({
+        to: owner.email,
+        subject: 'SolarShare energy allocation completed',
+        html: `<p>A customer payment was verified and the energy was automatically credited.</p><p>Customer: ${fullName(customer)}</p><p>Amount: ₦${(result.amountKobo / 100).toLocaleString('en-NG')}</p><p>Energy credited: ${result.energyKWh} kWh</p><p>Reference: ${result.reference}</p>`,
+      })
     } catch {
-      // Payment remains verified even when a secondary notification provider is unavailable.
+      // Payment and allocation remain recorded if email delivery fails.
     }
   }
   return result
+}
+
+export async function allocateEnergyForRequest(
+  payload: Awaited<ReturnType<typeof getPayload>>,
+  ownerID: number,
+  freshRequest: EnergyAllocationRequest,
+  req: any,
+) {
+  if (freshRequest.status !== 'pending') {
+    throw new Error('Allocation was already reviewed.')
+  }
+
+  const system = await payload.findByID({
+    collection: 'solar-systems',
+    id: id(freshRequest.system),
+    depth: 0,
+    req,
+    overrideAccess: true,
+  })
+
+  if (id(system.owner) !== ownerID) {
+    throw new Error('Not authorized for this installation.')
+  }
+
+  const relationship = await payload.findByID({
+    collection: 'customer-relationships',
+    id: id(freshRequest.relationship),
+    depth: 0,
+    req,
+    overrideAccess: true,
+  })
+
+  if (
+    relationship.status !== 'approved' ||
+    id(relationship.solarOwner) !== ownerID ||
+    id(relationship.customer) !== id(freshRequest.customer) ||
+    id(relationship.system) !== system.id
+  ) {
+    throw new Error('The customer relationship is no longer eligible for allocation.')
+  }
+
+  const payment = await payload.findByID({
+    collection: 'payment-transactions',
+    id: id(freshRequest.payment),
+    depth: 0,
+    req,
+    overrideAccess: true,
+  })
+
+  if (
+    payment.status !== 'successful' ||
+    id(payment.customer) !== id(freshRequest.customer) ||
+    id(payment.system) !== system.id ||
+    payment.energyKWh !== freshRequest.requestedKWh
+  ) {
+    throw new Error('The verified payment does not match this allocation.')
+  }
+
+  const wallets = await payload.find({
+    collection: 'energy-wallets',
+    where: { relationship: { equals: id(freshRequest.relationship) } },
+    limit: 1,
+    depth: 0,
+    req,
+    overrideAccess: true,
+  })
+
+  const wallet = wallets.docs[0] as EnergyWallet | undefined
+
+  if (!wallet) {
+    throw new Error('Customer wallet is unavailable.')
+  }
+
+  const allocatedAt = new Date().toISOString()
+
+  const customerBalance = roundKWh(
+    wallet.balanceKWh + freshRequest.requestedKWh,
+  )
+
+  const allocation = await payload.create({
+    collection: 'energy-allocation-records',
+    data: {
+      request: freshRequest.id,
+      payment: id(freshRequest.payment),
+      customer: id(freshRequest.customer),
+      solarOwner: ownerID,
+      system: system.id,
+      energyKWh: freshRequest.requestedKWh,
+      reference: reference('SSALLOC'),
+      approvedAt: allocatedAt,
+    },
+    depth: 0,
+    req,
+    overrideAccess: true,
+  })
+
+  const walletUpdate = await payload.update({
+    collection: 'energy-wallets',
+    where: {
+      and: [
+        { id: { equals: wallet.id } },
+        { version: { equals: wallet.version } },
+      ],
+    },
+    limit: 1,
+    data: {
+      balanceKWh: customerBalance,
+      totalAllocatedKWh: roundKWh(
+        wallet.totalAllocatedKWh + freshRequest.requestedKWh,
+      ),
+      version: wallet.version + 1,
+    },
+    req,
+    overrideAccess: true,
+  })
+
+  if (walletUpdate.docs.length !== 1) {
+    throw new Error('Customer wallet changed during allocation. Please retry.')
+  }
+
+  await payload.create({
+    collection: 'energy-ledger-entries',
+    data: {
+      customer: id(freshRequest.customer),
+      solarOwner: ownerID,
+      system: system.id,
+      wallet: wallet.id,
+      accountType: 'customer-wallet',
+      direction: 'credit',
+      energyKWh: freshRequest.requestedKWh,
+      balanceAfterKWh: customerBalance,
+      allocation: allocation.id,
+      idempotencyKey: `allocation:${allocation.id}:customer`,
+      recordedAt: allocatedAt,
+    },
+    req,
+    overrideAccess: true,
+  })
+
+  await payload.update({
+    collection: 'energy-allocation-requests',
+    id: freshRequest.id,
+    data: {
+      status: 'approved',
+      reviewedAt: allocatedAt,
+    },
+    req,
+    overrideAccess: true,
+  })
+
+  await createNotification(
+    payload,
+    id(freshRequest.customer),
+    'Energy credited',
+    `${freshRequest.requestedKWh} kWh has been credited to your SolarShare energy wallet.`,
+    req,
+    'resolved',
+  )
+
+  await createNotification(
+    payload,
+    ownerID,
+    'Energy allocation completed',
+    `${freshRequest.requestedKWh} kWh has been allocated to a connected customer.`,
+    req,
+  )
+
+  return allocation
 }
 
 export async function reviewAllocation(
@@ -850,165 +1174,19 @@ export async function reviewAllocation(
       req,
       overrideAccess: true,
     })) as EnergyAllocationRequest
-    if (freshRequest.status !== 'pending') throw new Error('Allocation was already reviewed.')
-    const system = await payload.findByID({
-      collection: 'solar-systems',
-      id: id(freshRequest.system),
-      depth: 0,
-      req,
-      overrideAccess: true,
-    })
-    if (id(system.owner) !== owner.id) throw new Error('Not authorized for this installation.')
-    const relationship = await payload.findByID({
-      collection: 'customer-relationships',
-      id: id(freshRequest.relationship),
-      depth: 0,
-      req,
-      overrideAccess: true,
-    })
-    if (
-      relationship.status !== 'approved' ||
-      id(relationship.solarOwner) !== owner.id ||
-      id(relationship.customer) !== id(freshRequest.customer) ||
-      id(relationship.system) !== system.id
-    ) {
-      throw new Error('The customer relationship is no longer eligible for allocation.')
+
+    if (id(freshRequest.solarOwner) !== owner.id) {
+      throw new Error('Not authorized.')
     }
-    const payment = await payload.findByID({
-      collection: 'payment-transactions',
-      id: id(freshRequest.payment),
-      depth: 0,
-      req,
-      overrideAccess: true,
-    })
-    if (
-      payment.status !== 'successful' ||
-      id(payment.customer) !== id(freshRequest.customer) ||
-      id(payment.system) !== system.id ||
-      payment.energyKWh !== freshRequest.requestedKWh
-    ) {
-      throw new Error('The verified payment does not match this allocation.')
-    }
-    const wallets = await payload.find({
-      collection: 'energy-wallets',
-      where: { relationship: { equals: id(freshRequest.relationship) } },
-      limit: 1,
-      depth: 0,
-      req,
-      overrideAccess: true,
-    })
-    const wallet = wallets.docs[0] as EnergyWallet | undefined
-    if (!wallet) throw new Error('Customer wallet is unavailable.')
-    const approvedAt = new Date().toISOString()
-    const allocation = await payload.create({
-      collection: 'energy-allocation-records',
-      data: {
-        request: freshRequest.id,
-        payment: id(freshRequest.payment),
-        customer: id(freshRequest.customer),
-        solarOwner: owner.id,
-        system: system.id,
-        energyKWh: freshRequest.requestedKWh,
-        reference: reference('SSALLOC'),
-        approvedAt,
-      },
-      depth: 0,
-      req,
-      overrideAccess: true,
-    })
-    const { ownerBalanceKWh: ownerBalance, customerBalanceKWh: customerBalance } = planAllocation(
-      system.allocatableEnergyKWh || 0,
-      wallet.balanceKWh,
-      freshRequest.requestedKWh,
-    )
-    const inventoryUpdate = await payload.update({
-      collection: 'solar-systems',
-      where: {
-        and: [
-          { id: { equals: system.id } },
-          { inventoryVersion: { equals: system.inventoryVersion } },
-        ],
-      },
-      limit: 1,
-      data: {
-        allocatableEnergyKWh: ownerBalance,
-        inventoryVersion: system.inventoryVersion + 1,
-      },
-      req,
-      overrideAccess: true,
-    })
-    if (inventoryUpdate.docs.length !== 1) {
-      throw new Error('Energy inventory changed during approval. Please retry.')
-    }
-    const walletUpdate = await payload.update({
-      collection: 'energy-wallets',
-      where: {
-        and: [{ id: { equals: wallet.id } }, { version: { equals: wallet.version } }],
-      },
-      limit: 1,
-      data: {
-        balanceKWh: customerBalance,
-        totalAllocatedKWh: roundKWh(wallet.totalAllocatedKWh + freshRequest.requestedKWh),
-        version: wallet.version + 1,
-      },
-      req,
-      overrideAccess: true,
-    })
-    if (walletUpdate.docs.length !== 1) {
-      throw new Error('Customer wallet changed during approval. Please retry.')
-    }
-    await payload.create({
-      collection: 'energy-ledger-entries',
-      data: {
-        solarOwner: owner.id,
-        system: system.id,
-        accountType: 'owner-inventory',
-        direction: 'debit',
-        energyKWh: freshRequest.requestedKWh,
-        balanceAfterKWh: ownerBalance,
-        allocation: allocation.id,
-        idempotencyKey: `allocation:${allocation.id}:owner`,
-        recordedAt: approvedAt,
-      },
-      req,
-      overrideAccess: true,
-    })
-    await payload.create({
-      collection: 'energy-ledger-entries',
-      data: {
-        customer: id(freshRequest.customer),
-        solarOwner: owner.id,
-        system: system.id,
-        wallet: wallet.id,
-        accountType: 'customer-wallet',
-        direction: 'credit',
-        energyKWh: freshRequest.requestedKWh,
-        balanceAfterKWh: customerBalance,
-        allocation: allocation.id,
-        idempotencyKey: `allocation:${allocation.id}:customer`,
-        recordedAt: approvedAt,
-      },
-      req,
-      overrideAccess: true,
-    })
-    await payload.update({
-      collection: 'energy-allocation-requests',
-      id: freshRequest.id,
-      data: { status: 'approved', reviewedAt: approvedAt },
-      req,
-      overrideAccess: true,
-    })
-    await createNotification(
+
+    return allocateEnergyForRequest(
       payload,
-      id(freshRequest.customer),
-      'Energy allocation approved',
-      `${freshRequest.requestedKWh} kWh was credited to your SolarShare energy wallet. This is an accounting allocation and not proof of physical delivery.`,
+      owner.id,
+      freshRequest,
       req,
     )
-    return allocation
   })
 }
-
 export async function getPaymentReceipt(user: User, paymentID: string) {
   const payload = await getPayload({ config })
   const payment = await payload.findByID({

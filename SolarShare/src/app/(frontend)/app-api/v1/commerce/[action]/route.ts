@@ -2,6 +2,7 @@ import type { NextRequest } from 'next/server'
 import { getCurrentAppUser } from '@/lib/app-auth'
 import {
   createEnergyPurchasePackage,
+    recordCashPayment,
   initializeEnergyPurchase,
   lookupRegistrationCode,
   requestCustomerConnection,
@@ -47,8 +48,12 @@ export async function POST(
   const user = await getCurrentAppUser()
   if (!user) return failed(new Error('Authentication is required.'), 401)
   const { action } = await context.params
-  const requiredRole =
-    action === 'set-tariff' || action === 'create-payment-package' ? 'solar-owner' : 'customer'
+const requiredRole =
+  action === 'set-tariff' ||
+  action === 'create-payment-package' ||
+  action === 'record-cash-payment'
+    ? 'solar-owner'
+    : 'customer'
   if (!hasAppRole(user, requiredRole)) {
     return failed(
       new Error(
@@ -61,6 +66,15 @@ export async function POST(
   }
   try {
     const input = (await request.json()) as Record<string, unknown>
+    if (action === 'record-cash-payment') {
+  return Response.json({
+    data: await recordCashPayment(
+      user,
+      String(input.relationshipID || ''),
+      Number(input.amountNaira),
+    ),
+  })
+}
     if (action === 'request-connection') {
       return Response.json({
         data: await requestCustomerConnection(user, String(input.code || '')),
@@ -94,6 +108,11 @@ export async function POST(
     }
     return failed(new Error('Resource not found.'), 404)
   } catch (error) {
+    if (action === 'record-cash-payment') {
+      console.error('[SolarShare cash payment database error]')
+      console.dir(error, { depth: 8 })
+    }
+
     return failed(error)
   }
 }
