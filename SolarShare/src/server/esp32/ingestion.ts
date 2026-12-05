@@ -92,6 +92,10 @@ export async function ingestESP32Telemetry(
   }
 
   const secret = process.env.ESP32_MONITOR_INGESTION_SECRET
+  console.log('[ESP32 CONFIG CHECK]', {
+  secretPresent: Boolean(secret),
+  secretLength: secret?.length ?? 0,
+})
 
   if (!secret || secret.length < 32) {
     throw new TelemetryError(
